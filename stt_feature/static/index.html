@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎙️ AI Voice to Text</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        body { background: #0f172a; }
+
+        .glass {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(100, 116, 139, 0.2);
+        }
+
+        .drop-zone.dragover {
+            border-color: #38bdf8 !important;
+            background: rgba(56, 189, 248, 0.08) !important;
+        }
+
+        @keyframes pulse-ring {
+            0% { transform: scale(1); opacity: 0.6; }
+            100% { transform: scale(1.6); opacity: 0; }
+        }
+        .recording-pulse::after {
+            content: '';
+            position: absolute;
+            inset: -8px;
+            border-radius: 50%;
+            border: 2px solid #ef4444;
+            animation: pulse-ring 1.2s ease-out infinite;
+        }
+
+        @keyframes wave {
+            0%, 100% { height: 8px; }
+            50% { height: 28px; }
+        }
+        .wave-bar {
+            width: 4px;
+            border-radius: 2px;
+            background: #38bdf8;
+            animation: wave 0.8s ease-in-out infinite;
+        }
+
+        .segment:hover { background: rgba(56, 189, 248, 0.08); }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    </style>
+</head>
+<body class="min-h-screen text-slate-200">
+
+<!-- Header -->
+<header class="border-b border-slate-700/50 px-6 py-4">
+    <div class="max-w-5xl mx-auto flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-gradient-to-br from-sky-400 to-blue-600 rounded-xl flex items-center justify-center text-xl">🎙️</div>
+            <div>
+                <h1 class="text-lg font-bold text-white">AI Voice to Text</h1>
+                <p class="text-xs text-slate-400">Speech-to-Text · Arabic & English</p>
+            </div>
+        </div>
+        <div id="status-badge" class="flex items-center gap-2 text-xs">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span class="text-slate-400">Ready</span>
+        </div>
+    </div>
+</header>
+
+<main class="max-w-5xl mx-auto px-6 py-8 space-y-6">
+
+    <!-- Options Row -->
+    <div class="glass rounded-2xl p-5">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <!-- Engine -->
+            <div>
+                <label class="block text-xs font-medium text-slate-400 mb-1.5">Engine</label>
+                <select id="engine" class="w-full bg-slate-800/80 border border-slate-600/50 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500/50">
+                    <option value="cohere">Cohere — Arabic + English</option>
+                    <option value="whisper">Whisper — Multilingual</option>
+                </select>
+            </div>
+            <!-- Language -->
+            <div>
+                <label class="block text-xs font-medium text-slate-400 mb-1.5">Language</label>
+                <select id="language" class="w-full bg-slate-800/80 border border-slate-600/50 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500/50">
+                    <option value="">Auto-detect</option>
+                    <option value="ar">Arabic</option>
+                    <option value="en">English</option>
+                    <option value="fr">French</option>
+                    <option value="de">German</option>
+                    <option value="es">Spanish</option>
+                </select>
+            </div>
+            <!-- Timestamps -->
+            <div>
+                <label class="block text-xs font-medium text-slate-400 mb-1.5">Display</label>
+                <label class="flex items-center gap-2 bg-slate-800/80 border border-slate-600/50 rounded-lg px-3 py-2.5 cursor-pointer">
+                    <input type="checkbox" id="show-timestamps" checked
+                           class="rounded border-slate-500 text-sky-500 focus:ring-sky-500/50 bg-slate-700">
+                    <span class="text-sm">Show timestamps</span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- Input Section: Mic + Upload -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+        <!-- Microphone Recorder -->
+        <div class="glass rounded-2xl p-6 flex flex-col items-center gap-5">
+            <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wider">Record</h2>
+
+            <!-- Waveform Visualizer -->
+            <div id="waveform" class="flex items-center gap-1 h-10" style="display:none;">
+                <div class="wave-bar" style="animation-delay:0s"></div>
+                <div class="wave-bar" style="animation-delay:0.1s"></div>
+                <div class="wave-bar" style="animation-delay:0.2s"></div>
+                <div class="wave-bar" style="animation-delay:0.3s"></div>
+                <div class="wave-bar" style="animation-delay:0.15s"></div>
+                <div class="wave-bar" style="animation-delay:0.25s"></div>
+                <div class="wave-bar" style="animation-delay:0.05s"></div>
+            </div>
+
+            <div id="record-timer" class="text-2xl font-mono text-slate-400" style="display:none;">00:00</div>
+
+            <button id="btn-record"
+                    class="relative w-20 h-20 rounded-full bg-gradient-to-br from-red-500 to-rose-600 hover:from-red-400 hover:to-rose-500 transition-all shadow-lg shadow-red-500/20 flex items-center justify-center text-3xl"
+                    title="Click to start recording">
+                🎤
+            </button>
+            <p id="record-label" class="text-xs text-slate-500">Click to record</p>
+        </div>
+
+        <!-- File Upload -->
+        <div id="drop-zone"
+             class="drop-zone glass rounded-2xl p-6 flex flex-col items-center justify-center gap-4 border-2 border-dashed border-slate-600/50 cursor-pointer transition-all min-h-[220px]">
+            <div class="text-4xl">📁</div>
+            <div class="text-center">
+                <p class="text-sm font-medium text-slate-300">Drag & drop audio here</p>
+                <p class="text-xs text-slate-500 mt-1">or click to browse · WAV, MP3, M4A, OGG, FLAC, WebM</p>
+            </div>
+            <input type="file" id="file-input" accept="audio/*" class="hidden">
+            <div id="file-info" class="text-xs text-sky-400 mt-1" style="display:none;"></div>
+        </div>
+    </div>
+
+    <!-- Audio Preview -->
+    <div id="audio-preview-wrapper" class="glass rounded-2xl p-4" style="display:none;">
+        <audio id="audio-preview" controls class="w-full rounded-lg"></audio>
+    </div>
+
+    <!-- Processing Indicator -->
+    <div id="processing" class="glass rounded-2xl p-6 text-center" style="display:none;">
+        <div class="inline-flex items-center gap-3">
+            <svg class="animate-spin h-5 w-5 text-sky-400" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+            </svg>
+            <span class="text-sm text-slate-300">Transcribing audio... This may take a moment.</span>
+        </div>
+    </div>
+
+    <!-- Error Display -->
+    <div id="error-box" class="rounded-2xl p-4 bg-red-500/10 border border-red-500/30 text-red-300 text-sm" style="display:none;">
+        <strong>Error:</strong> <span id="error-msg"></span>
+    </div>
+
+    <!-- Results Section -->
+    <div id="results" class="space-y-4" style="display:none;">
+        <div class="glass rounded-2xl p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wider">Transcript</h2>
+                <div class="flex items-center gap-2 text-xs text-slate-500">
+                    <span id="result-engine"></span>
+                    <span>·</span>
+                    <span id="result-time"></span>
+                    <span>·</span>
+                    <span id="result-segments"></span>
+                </div>
+            </div>
+
+            <!-- Transcript Output -->
+            <div id="transcript-output" class="bg-slate-900/60 rounded-xl p-4 max-h-96 overflow-y-auto text-sm leading-relaxed whitespace-pre-wrap">
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex flex-wrap gap-3 mt-4">
+                <button onclick="copyText()" class="px-4 py-2 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 rounded-lg text-sm font-medium transition-all flex items-center gap-2">
+                    📋 Copy
+                </button>
+                <button onclick="downloadFile('txt')" class="px-4 py-2 bg-slate-700/50 hover:bg-slate-700/80 text-slate-300 rounded-lg text-sm font-medium transition-all">
+                    ⬇ .txt
+                </button>
+                <button onclick="downloadFile('srt')" class="px-4 py-2 bg-slate-700/50 hover:bg-slate-700/80 text-slate-300 rounded-lg text-sm font-medium transition-all">
+                    ⬇ .srt
+                </button>
+                <button onclick="downloadFile('json')" class="px-4 py-2 bg-slate-700/50 hover:bg-slate-700/80 text-slate-300 rounded-lg text-sm font-medium transition-all">
+                    ⬇ .json
+                </button>
+            </div>
+        </div>
+    </div>
+
+</main>
+
+<!-- Footer -->
+<footer class="border-t border-slate-700/50 py-4 mt-12">
+    <p class="text-center text-xs text-slate-600">STT Feature v1.0 · Powered by Cohere Transcribe & faster-whisper</p>
+</footer>
+
+<script>
+// =========================================================================
+//  State & DOM References
+// =========================================================================
+let isRecording = false;
+let audioCtx = null;
+let scriptNode = null;
+let micStream = null;
+let recordedBuffers = [];
+let recordTimer = null;
+let recordSeconds = 0;
+let lastResult = null; // store for downloads
+
+// DOM refs
+const btnRecord    = document.getElementById('btn-record');
+const recordLabel  = document.getElementById('record-label');
+const waveform     = document.getElementById('waveform');
+const timerEl      = document.getElementById('record-timer');
+const dropZone     = document.getElementById('drop-zone');
+const fileInput    = document.getElementById('file-input');
+const fileInfo     = document.getElementById('file-info');
+const processing   = document.getElementById('processing');
+const errorBox     = document.getElementById('error-box');
+const errorMsg     = document.getElementById('error-msg');
+const results      = document.getElementById('results');
+const transcriptEl = document.getElementById('transcript-output');
+const previewWrap  = document.getElementById('audio-preview-wrapper');
+const previewAudio = document.getElementById('audio-preview');
+
+// =========================================================================
+//  Mic Recording (AudioContext 16kHz Mono WAV Recorder)
+// =========================================================================
+
+btnRecord.addEventListener('click', toggleRecording);
+
+async function toggleRecording() {
+    if (isRecording) {
+        stopRecording();
+        return;
+    }
+    try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        const source = audioCtx.createMediaStreamSource(micStream);
+        // 4096 buffer size, 1 input channel, 1 output channel
+        scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+        recordedBuffers = [];
+
+        scriptNode.onaudioprocess = (e) => {
+            if (!isRecording) return;
+            const inputData = e.inputBuffer.getChannelData(0);
+            recordedBuffers.push(new Float32Array(inputData));
+        };
+
+        source.connect(scriptNode);
+        scriptNode.connect(audioCtx.destination);
+
+        isRecording = true;
+        startRecordingUI();
+    } catch (err) {
+        console.error(err);
+        showError('Microphone access denied or audio initialization failed: ' + err.message);
+    }
+}
+
+function stopRecording() {
+    isRecording = false;
+    stopRecordingUI();
+
+    if (scriptNode) {
+        try { scriptNode.disconnect(); } catch (e) {}
+        scriptNode = null;
+    }
+    if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+    }
+    const sampleRate = audioCtx ? audioCtx.sampleRate : 16000;
+    if (audioCtx) {
+        try { audioCtx.close(); } catch (e) {}
+        audioCtx = null;
+    }
+
+    // Merge float buffers
+    let totalLength = 0;
+    for (const b of recordedBuffers) totalLength += b.length;
+    if (totalLength === 0) {
+        showError('No audio was captured. Please speak into your microphone and try again.');
+        return;
+    }
+
+    const merged = new Float32Array(totalLength);
+    let offset = 0;
+    for (const b of recordedBuffers) {
+        merged.set(b, offset);
+        offset += b.length;
+    }
+
+    const wavBlob = encodeWAV(merged, sampleRate);
+    showPreview(wavBlob);
+    sendBlob(wavBlob, 'recording.wav');
+}
+
+function encodeWAV(samples, sampleRate) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+
+    function writeString(v, off, str) {
+        for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i));
+    }
+
+    writeString(view, 0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeString(view, 8, 'WAVE');
+    writeString(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);          // SubChunk1Size (16 for PCM)
+    view.setUint16(20, 1, true);           // AudioFormat (1 = PCM)
+    view.setUint16(22, 1, true);           // NumChannels (1 = Mono)
+    view.setUint32(24, sampleRate, true);  // SampleRate
+    view.setUint32(28, sampleRate * 2, true); // ByteRate (SampleRate * NumChannels * BitsPerSample/8)
+    view.setUint16(32, 2, true);           // BlockAlign (NumChannels * BitsPerSample/8)
+    view.setUint16(34, 16, true);          // BitsPerSample (16 bits)
+    writeString(view, 36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+
+    // Write 16-bit PCM samples
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+
+    return new Blob([view], { type: 'audio/wav' });
+}
+
+function startRecordingUI() {
+    recordSeconds = 0;
+    btnRecord.classList.add('recording-pulse');
+    btnRecord.innerHTML = '⏹';
+    recordLabel.textContent = 'Recording... click to stop';
+    waveform.style.display = 'flex';
+    timerEl.style.display = 'block';
+    timerEl.textContent = '00:00';
+    recordTimer = setInterval(() => {
+        recordSeconds++;
+        const m = String(Math.floor(recordSeconds / 60)).padStart(2, '0');
+        const s = String(recordSeconds % 60).padStart(2, '0');
+        timerEl.textContent = `${m}:${s}`;
+    }, 1000);
+}
+
+function stopRecordingUI() {
+    btnRecord.classList.remove('recording-pulse');
+    btnRecord.innerHTML = '🎤';
+    recordLabel.textContent = 'Click to record';
+    waveform.style.display = 'none';
+    timerEl.style.display = 'none';
+    clearInterval(recordTimer);
+}
+
+// =========================================================================
+//  File Upload (click + drag & drop)
+// =========================================================================
+dropZone.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', e => {
+    if (e.target.files.length) handleFile(e.target.files[0]);
+});
+
+['dragenter', 'dragover'].forEach(evt =>
+    dropZone.addEventListener(evt, e => { e.preventDefault(); dropZone.classList.add('dragover'); }));
+['dragleave', 'drop'].forEach(evt =>
+    dropZone.addEventListener(evt, e => { e.preventDefault(); dropZone.classList.remove('dragover'); }));
+dropZone.addEventListener('drop', e => {
+    if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+
+function handleFile(file) {
+    fileInfo.textContent = `${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+    fileInfo.style.display = 'block';
+    showPreview(file);
+    sendBlob(file, file.name);
+}
+
+function showPreview(blob) {
+    previewAudio.src = URL.createObjectURL(blob);
+    previewWrap.style.display = 'block';
+}
+
+// =========================================================================
+//  Transcription API Call
+// =========================================================================
+async function sendBlob(blob, filename) {
+    hideError();
+    results.style.display = 'none';
+    processing.style.display = 'block';
+
+    const form = new FormData();
+    form.append('file', blob, filename);
+    form.append('engine', document.getElementById('engine').value);
+    form.append('language', document.getElementById('language').value);
+    form.append('format', 'json');
+
+    try {
+        const resp = await fetch('/api/transcribe', { method: 'POST', body: form });
+        const data = await resp.json();
+        processing.style.display = 'none';
+
+        if (!resp.ok) {
+            showError(data.detail || 'Transcription failed.');
+            return;
+        }
+
+        lastResult = data;
+        renderResult(data);
+    } catch (err) {
+        processing.style.display = 'none';
+        showError('Network error — is the server running?');
+    }
+}
+
+// =========================================================================
+//  Render Result
+// =========================================================================
+function renderResult(data) {
+    const showTs = document.getElementById('show-timestamps').checked;
+
+    if (showTs && data.segments && data.segments.length > 0) {
+        transcriptEl.innerHTML = data.segments.map(s =>
+            `<div class="segment flex gap-3 py-1.5 px-2 rounded-lg -mx-2">` +
+            `<span class="text-sky-500/70 text-xs font-mono whitespace-nowrap pt-0.5">${fmtTime(s.start)}</span>` +
+            `<span>${escHtml(s.text)}</span></div>`
+        ).join('');
+    } else {
+        transcriptEl.textContent = data.text || '(No speech detected)';
+    }
+
+    document.getElementById('result-engine').textContent = data.engine;
+    document.getElementById('result-time').textContent = `${data.processing_time}s`;
+    document.getElementById('result-segments').textContent = `${(data.segments || []).length} segments`;
+    results.style.display = 'block';
+}
+
+document.getElementById('show-timestamps').addEventListener('change', () => {
+    if (lastResult) renderResult(lastResult);
+});
+
+// =========================================================================
+//  Helpers
+// =========================================================================
+function fmtTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+
+function escHtml(t) {
+    const d = document.createElement('div');
+    d.textContent = t;
+    return d.innerHTML;
+}
+
+function showError(msg) {
+    errorMsg.textContent = msg;
+    errorBox.style.display = 'block';
+}
+
+function hideError() { errorBox.style.display = 'none'; }
+
+function copyText() {
+    if (!lastResult) return;
+    navigator.clipboard.writeText(lastResult.text).then(() => {
+        const btn = event.target.closest('button');
+        const orig = btn.innerHTML;
+        btn.innerHTML = '✅ Copied!';
+        setTimeout(() => btn.innerHTML = orig, 1500);
+    });
+}
+
+function downloadFile(fmt) {
+    if (!lastResult) return;
+    let content = lastResult.text;
+    let mime = 'text/plain';
+
+    if (fmt === 'json') {
+        content = JSON.stringify(lastResult, null, 2);
+        mime = 'application/json';
+    } else if (fmt === 'srt') {
+        content = (lastResult.segments || []).map((s, i) =>
+            `${i+1}\n${srtTime(s.start)} --> ${srtTime(s.end)}\n${s.text}\n`
+        ).join('\n');
+        mime = 'text/srt';
+    }
+
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `transcript.${fmt}`;
+    a.click();
+}
+
+function srtTime(sec) {
+    const ms = Math.round(sec * 1000);
+    const h = String(Math.floor(ms / 3600000)).padStart(2, '0');
+    const m = String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0');
+    const s = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
+    const r = String(ms % 1000).padStart(3, '0');
+    return `${h}:${m}:${s},${r}`;
+}
+</script>
+</body>
+</html>

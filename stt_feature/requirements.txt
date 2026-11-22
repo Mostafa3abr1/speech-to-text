@@ -1,0 +1,16 @@
+# Install PyTorch with CUDA first, from https://pytorch.org (pick your CUDA version)
+transformers>=4.50      # must be recent enough to include Cohere ASR support
+accelerate
+librosa
+soundfile
+silero-vad
+faster-whisper          # baseline engine for comparison
+jiwer                   # WER calculation for evaluate.py
+
+# Web API & server
+fastapi>=0.110
+uvicorn[standard]
+python-multipart        # file uploads in FastAPI
+
+# Testing
+pytest
