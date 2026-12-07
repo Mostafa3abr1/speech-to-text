@@ -22,9 +22,8 @@ SR = 16000
 class CohereEngine(STTEngine):
     """Cohere Transcribe — best for Egyptian Arabic + English code-switching.
 
-    Uses the HuggingFace ``automatic-speech-recognition`` pipeline with batched
-    inference. Does NOT provide word-level timestamps, so SRT timing is per
-    speech chunk only.
+    Uses the HuggingFace ``automatic-speech-recognition`` pipeline with
+    length-sorted batched inference under ``torch.inference_mode()``.
     """
 
     name = "cohere"
@@ -33,11 +32,17 @@ class CohereEngine(STTEngine):
         import torch
         from transformers import pipeline
 
-        self.batch_size = batch_size
+        self.batch_size = max(1, batch_size)
+        self._torch = torch
         dtype = torch.float16 if device == "cuda" else torch.float32
         device_id = 0 if device == "cuda" else -1
 
-        logger.info("Loading Cohere model '%s' on %s...", model_id, device)
+        logger.info(
+            "Loading Cohere model '%s' on %s (batch_size=%d)...",
+            model_id,
+            device,
+            self.batch_size,
+        )
         try:
             self.pipe = pipeline(
                 "automatic-speech-recognition",
@@ -60,26 +65,39 @@ class CohereEngine(STTEngine):
         language: str | None = None,
         prompt: str | None = None,
     ) -> list[str]:
-        """Transcribe audio chunks in batches using the HuggingFace pipeline."""
+        """Transcribe audio chunks in length-sorted batches to minimise padding waste."""
         if not chunks:
             return []
 
-        inputs = [{"raw": c, "sampling_rate": SR} for c in chunks]
-        logger.debug("Cohere: transcribing %d chunks (batch_size=%d)", len(inputs), self.batch_size)
+        # Sort chunks by sample length when batching so similar lengths share batches
+        if len(chunks) > 1 and self.batch_size > 1:
+            order = sorted(range(len(chunks)), key=lambda idx: len(chunks[idx]))
+        else:
+            order = list(range(len(chunks)))
 
-        try:
-            out = self.pipe(inputs, batch_size=self.batch_size)
-            return [o["text"].strip() for o in out]
-        except Exception as exc:
-            logger.error("Cohere batch transcription failed: %s", exc)
-            # Fall back to one-by-one so partial results are still returned
-            logger.info("Retrying chunks individually...")
-            texts: list[str] = []
-            for i, inp in enumerate(inputs, 1):
-                try:
-                    result = self.pipe([inp], batch_size=1)
-                    texts.append(result[0]["text"].strip())
-                except Exception as chunk_exc:
-                    logger.error("Cohere failed on chunk %d: %s", i, chunk_exc)
-                    texts.append("")
-            return texts
+        sorted_inputs = [{"raw": chunks[idx], "sampling_rate": SR} for idx in order]
+        logger.debug(
+            "Cohere: transcribing %d chunks (batch_size=%d)",
+            len(sorted_inputs),
+            self.batch_size,
+        )
+
+        with self._torch.inference_mode():
+            try:
+                out = self.pipe(sorted_inputs, batch_size=self.batch_size)
+                results = [""] * len(chunks)
+                for orig_idx, item in zip(order, out):
+                    results[orig_idx] = item["text"].strip()
+                return results
+            except Exception as exc:
+                logger.error("Cohere batch transcription failed: %s", exc)
+                logger.info("Retrying chunks individually...")
+                texts: list[str] = []
+                for i, c in enumerate(chunks, 1):
+                    try:
+                        res = self.pipe([{"raw": c, "sampling_rate": SR}], batch_size=1)
+                        texts.append(res[0]["text"].strip())
+                    except Exception as chunk_exc:
+                        logger.error("Cohere failed on chunk %d: %s", i, chunk_exc)
+                        texts.append("")
+                return texts

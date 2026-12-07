@@ -1,10 +1,13 @@
 """Load audio as 16 kHz mono and split it at silences (VAD)."""
+import io
 import logging
 import threading
 from pathlib import Path
+from typing import BinaryIO
 
 import librosa
 import numpy as np
+import soundfile as sf
 import torch
 from silero_vad import get_speech_timestamps, load_silero_vad
 
@@ -13,6 +16,7 @@ from config import SUPPORTED_FORMATS, MAX_FILE_SIZE_MB
 logger = logging.getLogger(__name__)
 
 SR = 16000
+_FAST_SF_EXTS = {".wav", ".flac", ".ogg"}
 
 # Thread-safe lazy loading of the VAD model
 _vad_lock = threading.Lock()
@@ -52,55 +56,96 @@ def validate_audio_file(path: str) -> Path:
     return p
 
 
-def _load_with_av(path: str, target_sr: int = 16000) -> np.ndarray:
-    """Decode audio using PyAV (supports webm, opus, mp3, etc. without external ffmpeg)."""
+def validate_audio_bytes(data: bytes, filename: str = "audio.wav") -> str:
+    """Validate in-memory audio payload format and size. Returns normalized suffix."""
+    suffix = Path(filename or "audio.wav").suffix.lower()
+    if suffix not in SUPPORTED_FORMATS:
+        raise ValueError(
+            f"Unsupported audio format '{suffix}'. "
+            f"Supported: {', '.join(sorted(SUPPORTED_FORMATS))}"
+        )
+    size_mb = len(data) / (1024 * 1024)
+    if size_mb > MAX_FILE_SIZE_MB:
+        raise ValueError(
+            f"File is too large ({size_mb:.1f} MB). Maximum allowed: {MAX_FILE_SIZE_MB} MB."
+        )
+    if not data:
+        raise ValueError(f"Audio payload '{filename}' is empty (0 bytes).")
+    return suffix
+
+
+def _try_fast_soundfile(source: str | BinaryIO, suffix: str, target_sr: int = SR) -> np.ndarray | None:
+    """Fast-path for uncompressed/libsndfile formats already at target_sr (e.g. 16 kHz mic WAV).
+
+    Reads the whole buffer in a single C call with zero resampler setup.
+    Returns None if resampling or another decoder is needed.
+    """
+    if suffix not in _FAST_SF_EXTS:
+        return None
+    try:
+        info = sf.info(source)
+        if info.samplerate != target_sr:
+            return None
+        if hasattr(source, "seek"):
+            source.seek(0)
+        audio, _ = sf.read(source, dtype="float32", always_2d=False)
+        if audio.ndim == 2:
+            audio = audio.mean(axis=1, dtype=np.float32)
+        return np.ascontiguousarray(audio, dtype=np.float32)
+    except Exception as exc:
+        logger.debug("Fast soundfile read skipped: %s", exc)
+        if hasattr(source, "seek"):
+            source.seek(0)
+        return None
+
+
+def _load_with_av(source: str | BinaryIO, target_sr: int = SR) -> np.ndarray:
+    """Decode & resample audio using PyAV (built-in FFmpeg C libraries)."""
     import av
 
-    with av.open(path) as container:
+    if hasattr(source, "seek"):
+        source.seek(0)
+
+    with av.open(source) as container:
         if not container.streams.audio:
             raise ValueError("No audio streams found in file.")
         stream = container.streams.audio[0]
         resampler = av.AudioResampler(format="fltp", layout="mono", rate=target_sr)
-        chunks = []
+        chunks: list[np.ndarray] = []
         for frame in container.decode(stream):
             resampled = resampler.resample(frame)
             if resampled:
-                for r_frame in resampled:
-                    chunks.append(r_frame.to_ndarray()[0])
+                chunks.extend(r_frame.to_ndarray()[0] for r_frame in resampled)
         flushed = resampler.resample(None)
         if flushed:
-            for r_frame in flushed:
-                chunks.append(r_frame.to_ndarray()[0])
+            chunks.extend(r_frame.to_ndarray()[0] for r_frame in flushed)
         if not chunks:
             return np.array([], dtype=np.float32)
-        return np.concatenate(chunks).astype(np.float32)
+        return np.concatenate(chunks).astype(np.float32, copy=False)
 
 
 def load_audio(path: str) -> np.ndarray:
-    """Load an audio file as a 16 kHz mono float32 numpy array.
-
-    Uses PyAV first (supports webm, opus, m4a, mp3, wav without external ffmpeg),
-    falling back to librosa/soundfile.
-
-    Raises FileNotFoundError if the file doesn't exist, ValueError for unsupported formats,
-    and RuntimeError if the audio cannot be decoded.
-    """
+    """Load an audio file from disk as a 16 kHz mono float32 numpy array."""
     validated = validate_audio_file(path)
-    audio = None
-    last_err = None
+    suffix = validated.suffix.lower()
 
-    # Method 1: PyAV (built-in FFmpeg decoders, handles browser webm/opus reliably)
-    try:
-        audio = _load_with_av(str(validated), target_sr=SR)
-    except Exception as exc:
-        last_err = exc
-        logger.debug("PyAV decode failed for '%s': %s", validated.name, exc)
+    # Fast path: direct C read when WAV/FLAC/OGG is already at 16 kHz
+    audio = _try_fast_soundfile(str(validated), suffix, target_sr=SR)
+    last_err: Exception | None = None
+
+    # Method 1: PyAV (built-in FFmpeg decoders + fast C swresample)
+    if audio is None:
+        try:
+            audio = _load_with_av(str(validated), target_sr=SR)
+        except Exception as exc:
+            last_err = exc
+            logger.debug("PyAV decode failed for '%s': %s", validated.name, exc)
 
     # Method 2: librosa fallback
     if audio is None:
         try:
             audio, _ = librosa.load(str(validated), sr=SR, mono=True)
-            audio = audio.astype(np.float32)
+            audio = audio.astype(np.float32, copy=False)
         except Exception as exc:
             err_msg = str(exc) or str(last_err) or "No suitable decoder available"
             raise RuntimeError(f"Failed to decode audio file '{validated.name}': {err_msg}") from exc
@@ -110,6 +155,39 @@ def load_audio(path: str) -> np.ndarray:
 
     duration = len(audio) / SR
     logger.info("Loaded '%s': %.1f s, %d samples", validated.name, duration, len(audio))
+    return audio
+
+
+def load_audio_bytes(data: bytes, filename: str = "audio.wav") -> np.ndarray:
+    """Decode in-memory audio bytes directly to 16 kHz mono float32 without temp files."""
+    suffix = validate_audio_bytes(data, filename)
+    buf = io.BytesIO(data)
+
+    # Fast path: 16 kHz WAV directly from memory (browser mic recordings hit this in <1 ms)
+    audio = _try_fast_soundfile(buf, suffix, target_sr=SR)
+    last_err: Exception | None = None
+
+    if audio is None:
+        try:
+            audio = _load_with_av(buf, target_sr=SR)
+        except Exception as exc:
+            last_err = exc
+            logger.debug("PyAV in-memory decode failed for '%s': %s", filename, exc)
+
+    if audio is None:
+        try:
+            buf.seek(0)
+            audio, _ = librosa.load(buf, sr=SR, mono=True)
+            audio = audio.astype(np.float32, copy=False)
+        except Exception as exc:
+            err_msg = str(exc) or str(last_err) or "No suitable decoder available"
+            raise RuntimeError(f"Failed to decode audio '{filename}': {err_msg}") from exc
+
+    if audio.size == 0:
+        raise ValueError(f"Audio '{filename}' is empty (0 samples after loading).")
+
+    duration = len(audio) / SR
+    logger.info("Loaded in-memory '%s': %.1f s, %d samples", filename, duration, len(audio))
     return audio
 
 
@@ -126,14 +204,15 @@ def split_speech(
     """
     vad = _get_vad()
 
-    spans = get_speech_timestamps(
-        torch.from_numpy(audio),
-        vad,
-        sampling_rate=SR,
-        return_seconds=True,
-        min_speech_duration_ms=min_speech_ms,
-        max_speech_duration_s=max_chunk_s,
-    )
+    with torch.inference_mode():
+        spans = get_speech_timestamps(
+            torch.from_numpy(audio),
+            vad,
+            sampling_rate=SR,
+            return_seconds=True,
+            min_speech_duration_ms=min_speech_ms,
+            max_speech_duration_s=max_chunk_s,
+        )
 
     if not spans:
         logger.warning("VAD detected no speech in the audio.")

@@ -1,0 +1,487 @@
+{
+  "info": {
+    "_postman_id": "8f2a1b9c-4433-4df5-91ab-viewtec-voice-test",
+    "name": "ViewTec FieldOps — Backend & AI Ngrok Integration",
+    "description": "End-to-end Postman collection for Backend and AI teams to test authentication, voice upload, outbound AI request signing, inbound HMAC webhook callbacks, and polling over ngrok.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://cd17-41-39-155-36.ngrok-free.app",
+      "type": "string"
+    },
+    {
+      "key": "ai_base_url",
+      "value": "https://zigzagged-handyman-bonnet.ngrok-free.dev",
+      "type": "string"
+    },
+    {
+      "key": "hmac_secret",
+      "value": "test-shared-hmac-secret-12345",
+      "type": "string"
+    },
+    {
+      "key": "xsrf_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transcription_ulid",
+      "value": "01JTESTULID0000000000000AB",
+      "type": "string"
+    },
+    {
+      "key": "callback_url",
+      "value": "https://cd17-41-39-155-36.ngrok-free.app/api/v1/webhooks/ai/transcriptions",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Backend Team — App Flow (SPA Cookie Auth)",
+      "description": "Run steps 0 -> 1 -> 2 -> 3 -> 4 in order. Uses Sanctum SPA cookie + XSRF-TOKEN exactly like the web frontend.",
+      "item": [
+        {
+          "name": "0. Get CSRF Cookie",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cookieVal = pm.response.cookies.get('XSRF-TOKEN');",
+                  "if (cookieVal) {",
+                  "    pm.collectionVariables.set('xsrf_token', decodeURIComponent(cookieVal));",
+                  "    console.log('Saved xsrf_token from cookie');",
+                  "} else {",
+                  "    const setCookies = pm.response.headers.filter(h => h.key.toLowerCase() === 'set-cookie');",
+                  "    for (const h of setCookies) {",
+                  "        const match = h.value.match(/XSRF-TOKEN=([^;]+)/);",
+                  "        if (match) {",
+                  "            pm.collectionVariables.set('xsrf_token', decodeURIComponent(match[1]));",
+                  "            console.log('Saved xsrf_token from Set-Cookie header');",
+                  "        }",
+                  "    }",
+                  "}",
+                  "pm.test('CSRF cookie issued (204)', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Origin", "value": "http://localhost:3000" },
+              { "key": "Referer", "value": "http://localhost:3000/" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/sanctum/csrf-cookie",
+              "host": ["{{base_url}}"],
+              "path": ["sanctum", "csrf-cookie"]
+            }
+          }
+        },
+        {
+          "name": "1. Login (Engineer)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cookieVal = pm.response.cookies.get('XSRF-TOKEN');",
+                  "if (cookieVal) {",
+                  "    pm.collectionVariables.set('xsrf_token', decodeURIComponent(cookieVal));",
+                  "} else {",
+                  "    const setCookies = pm.response.headers.filter(h => h.key.toLowerCase() === 'set-cookie');",
+                  "    for (const h of setCookies) {",
+                  "        const match = h.value.match(/XSRF-TOKEN=([^;]+)/);",
+                  "        if (match) {",
+                  "            pm.collectionVariables.set('xsrf_token', decodeURIComponent(match[1]));",
+                  "        }",
+                  "    }",
+                  "}",
+                  "pm.test('Logged in (200)', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Origin", "value": "http://localhost:3000" },
+              { "key": "Referer", "value": "http://localhost:3000/" },
+              { "key": "X-XSRF-TOKEN", "value": "{{xsrf_token}}" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"ahmed.mahmoud@viewtec.com.eg\",\n    \"password\": \"password123\",\n    \"role\": \"engineer\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "2. Verify Lookups & Voice Feature Flag",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Lookups loaded (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Voice feature enabled', () => {",
+                  "    const json = pm.response.json();",
+                  "    pm.expect(json.features.voice).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Origin", "value": "http://localhost:3000" },
+              { "key": "Referer", "value": "http://localhost:3000/" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/lookups",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "lookups"]
+            }
+          }
+        },
+        {
+          "name": "3. Upload Voice Audio (Queued -> Dispatches to AI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Accepted (202)', () => pm.response.to.have.status(202));",
+                  "if (pm.response.code === 202) {",
+                  "    const json = pm.response.json();",
+                  "    if (json.data && json.data.id) {",
+                  "        pm.collectionVariables.set('transcription_ulid', json.data.id);",
+                  "        console.log('Saved transcription_ulid:', json.data.id);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Origin", "value": "http://localhost:3000" },
+              { "key": "Referer", "value": "http://localhost:3000/" },
+              { "key": "X-XSRF-TOKEN", "value": "{{xsrf_token}}" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "audio",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select a local audio file (.webm, .mp3, .m4a, .wav, .ogg)"
+                },
+                {
+                  "key": "context",
+                  "value": "visits.notes",
+                  "type": "text"
+                },
+                {
+                  "key": "language",
+                  "value": "ar",
+                  "type": "text"
+                },
+                {
+                  "key": "duration_ms",
+                  "value": "14000",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/voice/transcriptions",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "voice", "transcriptions"]
+            }
+          }
+        },
+        {
+          "name": "4. Poll Transcription Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Origin", "value": "http://localhost:3000" },
+              { "key": "Referer", "value": "http://localhost:3000/" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/voice/transcriptions/{{transcription_ulid}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "voice", "transcriptions", "{{transcription_ulid}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "AI Team — Contract & Webhook Verification",
+      "description": "Tests for verifying connectivity, AI health, outbound signing (Laravel -> AI), and inbound webhook signing (AI -> Laravel).",
+      "item": [
+        {
+          "name": "A. Ping Laravel Backend",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/ping",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "ping"]
+            }
+          }
+        },
+        {
+          "name": "B. Check AI Service Health",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "url": {
+              "raw": "{{ai_base_url}}/health",
+              "host": ["{{ai_base_url}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "C. Test AI Endpoint Directly (Auto Outbound HMAC)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.collectionVariables.get('hmac_secret');",
+                  "const timestamp = Math.floor(Date.now() / 1000).toString();",
+                  "const ulid = pm.collectionVariables.get('transcription_ulid') || '01JTESTULID0000000000000AB';",
+                  "const callbackUrl = pm.collectionVariables.get('base_url').replace(/\\/$/, '') + '/api/v1/webhooks/ai/transcriptions';",
+                  "",
+                  "pm.collectionVariables.set('callback_url', callbackUrl);",
+                  "",
+                  "const stringToSign = `${timestamp}.${ulid}.${callbackUrl}`;",
+                  "const hash = CryptoJS.HmacSHA256(stringToSign, secret);",
+                  "const signature = CryptoJS.enc.Hex.stringify(hash);",
+                  "",
+                  "pm.request.headers.upsert({ key: 'X-ViewTec-Timestamp', value: timestamp });",
+                  "pm.request.headers.upsert({ key: 'X-ViewTec-Signature', value: signature });",
+                  "console.log('Outbound sign string:', stringToSign);",
+                  "console.log('X-ViewTec-Signature:', signature);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "audio",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select sample audio file (.webm, .mp3, .wav, .m4a, .ogg)"
+                },
+                {
+                  "key": "ulid",
+                  "value": "{{transcription_ulid}}",
+                  "type": "text"
+                },
+                {
+                  "key": "language",
+                  "value": "ar",
+                  "type": "text"
+                },
+                {
+                  "key": "context",
+                  "value": "visits.notes",
+                  "type": "text"
+                },
+                {
+                  "key": "callback_url",
+                  "value": "{{callback_url}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{ai_base_url}}/v1/transcriptions",
+              "host": ["{{ai_base_url}}"],
+              "path": ["v1", "transcriptions"]
+            }
+          }
+        },
+        {
+          "name": "D. Simulate AI Webhook - Completed (Auto HMAC)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.collectionVariables.get('hmac_secret');",
+                  "const timestamp = Math.floor(Date.now() / 1000).toString();",
+                  "const ulid = pm.collectionVariables.get('transcription_ulid');",
+                  "",
+                  "const payload = {",
+                  "    ulid: ulid,",
+                  "    status: 'completed',",
+                  "    transcript: 'تم فحص جهاز NovaVision OCT-V8 والتأكد من سلامة المعايرة البصرية في مركز المغربي.',",
+                  "    request_id: 'ai-req-' + Date.now()",
+                  "};",
+                  "",
+                  "const rawBody = JSON.stringify(payload);",
+                  "pm.request.body.raw = rawBody;",
+                  "",
+                  "const stringToSign = timestamp + '.' + rawBody;",
+                  "const hash = CryptoJS.HmacSHA256(stringToSign, secret);",
+                  "const signature = CryptoJS.enc.Hex.stringify(hash);",
+                  "",
+                  "pm.request.headers.upsert({ key: 'X-ViewTec-Timestamp', value: timestamp });",
+                  "pm.request.headers.upsert({ key: 'X-ViewTec-Signature', value: signature });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/webhooks/ai/transcriptions",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "webhooks", "ai", "transcriptions"]
+            }
+          }
+        },
+        {
+          "name": "E. Simulate AI Webhook - Failed (Auto HMAC)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.collectionVariables.get('hmac_secret');",
+                  "const timestamp = Math.floor(Date.now() / 1000).toString();",
+                  "const ulid = pm.collectionVariables.get('transcription_ulid');",
+                  "",
+                  "const payload = {",
+                  "    ulid: ulid,",
+                  "    status: 'failed',",
+                  "    error: 'Audio unintelligible or silent',",
+                  "    request_id: 'ai-fail-' + Date.now()",
+                  "};",
+                  "",
+                  "const rawBody = JSON.stringify(payload);",
+                  "pm.request.body.raw = rawBody;",
+                  "",
+                  "const stringToSign = timestamp + '.' + rawBody;",
+                  "const hash = CryptoJS.HmacSHA256(stringToSign, secret);",
+                  "const signature = CryptoJS.enc.Hex.stringify(hash);",
+                  "",
+                  "pm.request.headers.upsert({ key: 'X-ViewTec-Timestamp', value: timestamp });",
+                  "pm.request.headers.upsert({ key: 'X-ViewTec-Signature', value: signature });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/webhooks/ai/transcriptions",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "webhooks", "ai", "transcriptions"]
+            }
+          }
+        },
+        {
+          "name": "F. Negative Test - Bad Signature (Expect 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejected with 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-ViewTec-Timestamp", "value": "1795000000" },
+              { "key": "X-ViewTec-Signature", "value": "0000000000000000000000000000000000000000000000000000000000000000" },
+              { "key": "ngrok-skip-browser-warning", "value": "1" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"ulid\":\"01JTESTULID0000000000000AB\",\"status\":\"completed\",\"transcript\":\"test\"}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/webhooks/ai/transcriptions",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "webhooks", "ai", "transcriptions"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

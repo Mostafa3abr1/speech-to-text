@@ -3,14 +3,16 @@ transformers>=4.50      # must be recent enough to include Cohere ASR support
 accelerate
 librosa
 soundfile
+av                      # PyAV built-in FFmpeg decoders for webm/opus/mp4/mpeg/m4a
 silero-vad
-faster-whisper          # baseline engine for comparison
+faster-whisper          # fast CTranslate2 Whisper engine
 jiwer                   # WER calculation for evaluate.py
 
-# Web API & server
+# Web API, webhook client & server
 fastapi>=0.110
 uvicorn[standard]
-python-multipart        # file uploads in FastAPI
+python-multipart        # multipart file uploads in FastAPI
+requests                # signed webhook callbacks
 
 # Testing
 pytest

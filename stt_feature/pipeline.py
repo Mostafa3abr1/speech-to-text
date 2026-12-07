@@ -1,8 +1,10 @@
-"""The single entry point for the feature: transcribe(path) → Result."""
+"""Entry points for the feature: transcribe(path) and transcribe_bytes(data)."""
 import logging
 import time
 
-from audio import cut, load_audio, split_speech, validate_audio_file
+import numpy as np
+
+from audio import cut, load_audio, load_audio_bytes, split_speech, validate_audio_bytes, validate_audio_file
 from config import Config
 from engines import build_engine
 from engines.base import Result, Segment, STTEngine
@@ -11,64 +13,75 @@ from postprocess import clean, load_glossary
 logger = logging.getLogger(__name__)
 
 
-def transcribe(
-    path: str,
-    cfg: Config | None = None,
-    engine: STTEngine | None = None,
+def _transcribe_waveform(
+    audio: np.ndarray,
+    source_name: str,
+    cfg: Config,
+    engine: STTEngine | None,
+    t0: float,
 ) -> Result:
-    """Full transcription pipeline: validate → load → VAD → engine → postprocess.
-
-    Args:
-        path: Path to the audio file.
-        cfg: Configuration object (created with defaults if not provided).
-        engine: Pre-built engine instance (built from config if not provided).
-
-    Returns:
-        A Result containing the engine name and timed transcript segments.
-
-    Raises:
-        FileNotFoundError: If the audio file does not exist.
-        ValueError: If the audio format is unsupported or the file is too large.
-        RuntimeError: If the audio cannot be decoded or the engine fails.
-    """
-    cfg = cfg or Config()
-    cfg.validate()
-
-    # Step 1: Validate input file
-    validate_audio_file(path)
-    logger.info("Starting transcription of '%s' with engine '%s'", path, cfg.engine)
-    t0 = time.perf_counter()
-
-    # Step 2: Build engine (lazy, so the model loads only when needed)
+    """Shared VAD -> STT engine -> postprocess pipeline for loaded 16 kHz mono audio."""
     engine = engine or build_engine(cfg)
     glossary = load_glossary(cfg.glossary_path)
 
-    # Step 3: Load and chunk audio
-    audio = load_audio(path)
     spans = split_speech(audio, cfg.max_chunk_s, cfg.min_speech_ms, cfg.pad_s)
-
     if not spans:
-        logger.warning("No speech detected in '%s'", path)
+        logger.warning("No speech detected in '%s'", source_name)
         return Result(engine=engine.name, segments=[])
 
-    # Step 4: Transcribe chunks
     logger.info("Transcribing %d speech segments...", len(spans))
     texts = engine.transcribe_chunks(
-        [cut(audio, s) for s in spans], language=cfg.language
+        [cut(audio, s) for s in spans],
+        language=cfg.language,
+        prompt=cfg.initial_prompt,
     )
 
-    # Step 5: Post-process and assemble result
     segments: list[Segment] = []
     for (start, end), text in zip(spans, texts):
-        text = clean(text, glossary)
-        if text:
-            segments.append(Segment(start, end, text))
+        cleaned = clean(text, glossary)
+        if cleaned:
+            segments.append(Segment(start, end, cleaned))
 
     elapsed = time.perf_counter() - t0
     logger.info(
-        "Transcription complete: %d segments, %d chars, %.1f s elapsed",
+        "Transcription complete: %d segments, %d chars, %.2f s elapsed",
         len(segments),
         sum(len(s.text) for s in segments),
         elapsed,
     )
     return Result(engine=engine.name, segments=segments)
+
+
+def transcribe(
+    path: str,
+    cfg: Config | None = None,
+    engine: STTEngine | None = None,
+) -> Result:
+    """Full transcription pipeline from a file path on disk."""
+    cfg = cfg or Config()
+    cfg.validate()
+
+    validate_audio_file(path)
+    logger.info("Starting transcription of '%s' with engine '%s'", path, cfg.engine)
+    t0 = time.perf_counter()
+
+    audio = load_audio(path)
+    return _transcribe_waveform(audio, path, cfg, engine, t0)
+
+
+def transcribe_bytes(
+    data: bytes,
+    filename: str = "audio.wav",
+    cfg: Config | None = None,
+    engine: STTEngine | None = None,
+) -> Result:
+    """Full transcription pipeline directly from in-memory bytes (zero temp-file I/O)."""
+    cfg = cfg or Config()
+    cfg.validate()
+
+    validate_audio_bytes(data, filename)
+    logger.info("Starting in-memory transcription of '%s' with engine '%s'", filename, cfg.engine)
+    t0 = time.perf_counter()
+
+    audio = load_audio_bytes(data, filename)
+    return _transcribe_waveform(audio, filename, cfg, engine, t0)

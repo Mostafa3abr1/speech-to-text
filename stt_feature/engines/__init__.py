@@ -23,6 +23,11 @@ def build_engine(cfg: Config) -> STTEngine:
 
     if cfg.engine == "whisper":
         from .whisper_engine import WhisperEngine
-        return WhisperEngine(cfg.whisper_model_id, cfg.device)
+        return WhisperEngine(
+            cfg.whisper_model_id,
+            cfg.device,
+            beam_size=cfg.whisper_beam_size,
+            cpu_threads=cfg.cpu_threads,
+        )
 
     raise ValueError(f"Unknown engine: {cfg.engine}")
